@@ -71,6 +71,9 @@ function SettingsPage(props) {
   };
 
   const current = value || DEFAULT_SETTINGS;
+  const usage = settingsStore.usage;
+  const lastPrediction = settingsStore.lastPrediction;
+  const catalog = Array.isArray(settingsStore.catalog) ? settingsStore.catalog : [];
   const locked = settingsStore.writeUncertain === true;
   const editField = (key, text) => {
     editVersions.current = { ...editVersions.current, [key]: {} };
@@ -106,6 +109,63 @@ function SettingsPage(props) {
     if ((snapshot.provider.trim() === '') !== (snapshot.model.trim() === '')) return;
     if (await save({ provider: snapshot.provider.trim(), model: snapshot.model.trim() })) clearSavedEdits(snapshot, versions);
   };
+  const catalogOptions = [];
+  for (const prov of catalog) {
+    if (!prov || typeof prov.id !== 'string' || !Array.isArray(prov.models)) continue;
+    for (const mdl of prov.models) {
+      if (!mdl || typeof mdl.id !== 'string') continue;
+      catalogOptions.push({
+        value: `${prov.id}\u0000${mdl.id}`,
+        provider: prov.id,
+        model: mdl.id,
+        label: `${prov.name || prov.id} / ${mdl.name || mdl.id}`,
+      });
+    }
+  }
+  const currentRouteKey = current.provider !== '' && current.model !== '' ? `${current.provider}\u0000${current.model}` : '';
+  const presetValue = currentRouteKey === ''
+    ? ''
+    : (catalogOptions.some((opt) => opt.value === currentRouteKey) ? currentRouteKey : '__custom__');
+  const onSelectPreset = (event) => {
+    const picked = event.target.value;
+    if (picked === '__custom__') return;
+    let nextProvider = '';
+    let nextModel = '';
+    if (picked !== '') {
+      const sep = picked.indexOf('\u0000');
+      if (sep <= 0) return;
+      nextProvider = picked.slice(0, sep);
+      nextModel = picked.slice(sep + 1);
+    }
+    const nextEdits = { ...editsRef.current };
+    delete nextEdits.provider;
+    delete nextEdits.model;
+    editsRef.current = nextEdits;
+    setEdits(nextEdits);
+    void save({ provider: nextProvider, model: nextModel });
+  };
+
+  const formatLastPrediction = (lp) => {
+    if (!lp || typeof lp !== 'object') return t('settingsLastNone');
+    const parts = [];
+    parts.push(lp.ok === true ? t('settingsLastOk') : String(lp.reason || 'failed'));
+    parts.push(lp.manual === true ? t('settingsLastManual') : t('settingsLastAuto'));
+    if (lp.route && lp.route.provider && lp.route.model) {
+      parts.push(`${lp.route.provider}/${lp.route.model}`);
+    }
+    if (typeof lp.elapsedMs === 'number' && Number.isFinite(lp.elapsedMs)) {
+      parts.push(`${lp.elapsedMs}ms`);
+    }
+    if (typeof lp.language === 'string' && lp.language !== '') {
+      parts.push(lp.language);
+    }
+    return parts.join(' \u00b7 ');
+  };
+
+  const usageLine = usage && typeof usage.used === 'number'
+    ? `${t('settingsDailyUsage')}: ${usage.used} / ${current.dailyCallBudget > 0 ? current.dailyCallBudget : t('settingsUnlimited')}${usage.day ? ` (${usage.day})` : ''}`
+    : '';
+
   const paused = isPaused(current, now);
   React.useEffect(() => {
     if (!paused) return undefined;
@@ -139,8 +199,8 @@ function SettingsPage(props) {
       }
     },
   });
-  const select = (key, options) => h('select', {
-    'aria-label': t('settingsMode'),
+  const select = (key, options, labelKey = 'settingsMode') => h('select', {
+    'aria-label': t(labelKey),
     disabled: locked,
     style: inputStyle,
     value: current[key],
@@ -166,7 +226,14 @@ function SettingsPage(props) {
       select('mode', [
         { value: 'auto', label: 'settingsModeAuto' },
         { value: 'manual', label: 'settingsModeManual' },
-      ])),
+      ], 'settingsMode')),
+
+    h('div', { style: rowStyle },
+      h('div', null, h('div', { style: labelStyle }, t('settingsReasoningEffort')), h('div', { style: hintStyle }, t('settingsReasoningEffortHint'))),
+      select('reasoningEffort', [
+        { value: 'low', label: 'settingsReasoningLow' },
+        { value: 'off', label: 'settingsReasoningOff' },
+      ], 'settingsReasoningEffort')),
 
     h('div', { style: rowStyle },
       h('div', null, h('div', { style: labelStyle }, t('settingsMaxChars')), h('div', { style: hintStyle }, t('settingsMaxCharsHint'))),
@@ -183,6 +250,13 @@ function SettingsPage(props) {
     h('div', { style: rowStyle },
       h('div', null, h('div', { style: labelStyle }, t('settingsTimeout')), h('div', { style: hintStyle }, t('settingsTimeoutHint'))),
       number('timeoutMs', 2000, 60000, 'settingsTimeout')),
+
+    h('div', { style: rowStyle },
+      h('div', null,
+        h('div', { style: labelStyle }, t('settingsDailyBudget')),
+        h('div', { style: hintStyle }, t('settingsDailyBudgetHint')),
+        usageLine !== '' ? h('div', { style: hintStyle }, usageLine) : null),
+      number('dailyCallBudget', 0, 100000, 'settingsDailyBudget')),
 
     h('div', { style: rowStyle },
       h('div', null, h('div', { style: labelStyle }, t('settingsHistory')), h('div', { style: hintStyle }, t('settingsHistoryHint'))),
@@ -208,6 +282,19 @@ function SettingsPage(props) {
             void save({ pausedUntil: paused ? 0 : pauseUntil(freshNow, 10) });
           },
         }, t(paused ? 'settingsResume' : 'settingsPause')))),
+
+    catalogOptions.length > 0 ? h('div', { style: { ...rowStyle, borderBottom: 'none' } },
+      h('div', null, h('div', { style: labelStyle }, t('settingsQuickRoute')), h('div', { style: hintStyle }, t('settingsQuickRouteHint'))),
+      h('select', {
+        'aria-label': t('settingsQuickRoute'),
+        disabled: locked,
+        style: { ...inputStyle, minWidth: 180, maxWidth: 280 },
+        value: presetValue,
+        onChange: onSelectPreset,
+      },
+      h('option', { key: '__inherit__', value: '' }, t('settingsInherit')),
+      presetValue === '__custom__' ? h('option', { key: '__custom__', value: '__custom__' }, t('settingsCustomRoute')) : null,
+      catalogOptions.map((opt) => h('option', { key: opt.value, value: opt.value }, opt.label)))) : null,
 
     h('div', { style: { ...rowStyle, borderBottom: 'none' } },
       h('div', null, h('div', { style: labelStyle }, t('settingsProvider')), h('div', { style: hintStyle }, t('settingsProviderHint'))),
@@ -246,6 +333,17 @@ function SettingsPage(props) {
         'aria-describedby': 'next-say-route-hint',
         onClick: () => { void commitRoute(); },
       }, t('settingsSaveRoute'))),
+
+    h('div', { style: rowStyle },
+      h('div', null,
+        h('div', { style: labelStyle }, t('settingsLastPrediction')),
+        h('div', { style: hintStyle }, formatLastPrediction(lastPrediction))),
+      h('button', {
+        type: 'button',
+        disabled: status === 'loading' || status === 'saving',
+        style: { ...inputStyle, cursor: status === 'loading' || status === 'saving' ? 'default' : 'pointer' },
+        onClick: () => { void reloadSettings(); },
+      }, t('settingsRefreshDiag'))),
 
     h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, paddingTop: 14 } },
       h('button', {

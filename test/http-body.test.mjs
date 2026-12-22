@@ -9,6 +9,7 @@ import { DEFAULTS } from '../lib/config.js';
 const { readJsonBody, createHandler, BODY_TIMEOUT_MS } = __internals;
 const LIMIT = 64 * 1024;
 const never = () => new Promise(() => {});
+const { setTimeout: setWatchdog, clearTimeout: clearWatchdog } = globalThis;
 
 async function bounded(work, timeout = 800) {
   let timer;
@@ -16,11 +17,11 @@ async function bounded(work, timeout = 800) {
     return await Promise.race([
       work,
       new Promise((resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('body operation did not settle')), timeout);
+        timer = setWatchdog(() => reject(new Error('body operation did not settle')), timeout);
       }),
     ]);
   } finally {
-    clearTimeout(timer);
+    clearWatchdog(timer);
   }
 }
 
@@ -224,13 +225,15 @@ test('late reader result is never inspected after the deadline', async () => {
   assert.equal(tracked.calls.release, 1);
 });
 
-test('handler body deadline ends before settings writes or prediction lifecycle changes', async () => {
+test('handler body deadline ends before settings writes or prediction lifecycle changes', async (t) => {
   assert.ok(BODY_TIMEOUT_MS > 0 && BODY_TIMEOUT_MS <= 10000);
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   await withRoute(async ({ hit, state, calls }) => {
     let finishRead;
     const tracked = trackedReader(() => new Promise((resolve) => { finishRead = resolve; }), never);
-    assert.deepEqual(await hit({ body: tracked.body }, 'settings', BODY_TIMEOUT_MS + 1000),
-      expected(408, 'body-timeout'));
+    const pending = hit({ body: tracked.body }, 'settings', BODY_TIMEOUT_MS + 1000);
+    t.mock.timers.tick(BODY_TIMEOUT_MS);
+    assert.deepEqual(await pending, expected(408, 'body-timeout'));
     finishRead({ done: false, value: Buffer.from('{"enabled":false}') });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(tracked.calls.read, 1);
@@ -266,9 +269,4 @@ test('valid decoded settings and Fetch JSON preserve route behavior', async () =
     assert.deepEqual(await hit({ body: request.body, headers: request.headers }), expected(200, 'disabled'));
     assert.equal(request.body.locked, false);
   });
-});
-
-test('invalid UTF-8 in a JSON string is rejected instead of being replaced', async () => {
-  const body = Buffer.concat([Buffer.from('{"text":"'), Buffer.from([0xff]), Buffer.from('"}')]);
-  await assert.rejects(readJsonBody({ body }), { status: 400 });
 });

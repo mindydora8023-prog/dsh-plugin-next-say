@@ -91,6 +91,9 @@ function inComposer(sessionId) {
 /** Shared settings snapshot, so the overlay and settings page stay in sync. */
 const settingsStore = {
   value: null,
+  usage: null,
+  lastPrediction: null,
+  catalog: [],
   error: undefined,
   writeUncertain: false,
   listeners: new Set(),
@@ -139,6 +142,9 @@ function loadSettings() {
       if (revision === settingsRevision) {
         settingsStore.error = undefined;
         settingsStore.writeUncertain = false;
+        if (body.usage !== undefined) settingsStore.usage = body.usage;
+        if (body.lastPrediction !== undefined) settingsStore.lastPrediction = body.lastPrediction;
+        if (Array.isArray(body.catalog)) settingsStore.catalog = body.catalog;
         settingsStore.set(body.settings);
       }
       return body.settings;
@@ -176,6 +182,8 @@ function saveSettings(patch) {
     }
     settingsRevision += 1;
     settingsStore.error = undefined;
+    if (body.usage !== undefined) settingsStore.usage = body.usage;
+    if (body.lastPrediction !== undefined) settingsStore.lastPrediction = body.lastPrediction;
     settingsStore.set(body.settings);
     return body;
   });

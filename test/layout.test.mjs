@@ -307,7 +307,7 @@ test('a completion passes the draft as an invisible prefix, not as visible text'
   // invisibly. An empty composer has nothing to reserve, so its prediction
   // paints at the origin.
   assert.match(source, /const ghostPrefix = ghostText !== '' && !blankDraft \? draft : '';/);
-  assert.match(source, /paintGhost\(document, sessionId, ghostText, \{ prefix: ghostPrefix \}\)/);
+  assert.match(source, /paintGhost\(document, sessionId, ghostText, \{ prefix: ghostPrefix(?:,[^}]*)? \}\)/);
   // Re-drawing the draft as visible text is what made it look doubled.
   assert.ok(!/draft \+ localSuffix/.test(source), 'the draft must not be re-drawn');
 });

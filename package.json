@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-next-say",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "输入框内的下一句建议：回合结束后预测你要说的话，草稿非空时用本地历史做前缀补全，Tab 只填入草稿、不发送；支持每日调用预算与 ↑/↓ 历史召回",
@@ -43,7 +43,7 @@
     }
   },
   "scripts": {
-    "build": "node --check lib/index.js && node --check lib/client.js && node --check lib/predict.js && node --check lib/match.js && node --check lib/ghost.js && node --check lib/config.js && node --check lib/config-schema.js && node --check lib/turn.js && node --check lib/routes.js && node --check lib/locales.js && node --check lib/http-utils.js && node --check lib/json-store.js",
+    "build": "node --check lib/index.js && node --check lib/client.js && node --check lib/predict.js && node --check lib/match.js && node --check lib/ghost.js && node --check lib/config.js && node --check lib/config-schema.js && node --check lib/turn.js && node --check lib/routes.js && node --check lib/locales.js && node --check lib/http-utils.js && node --check lib/json-store.js && node --check lib/state-dir.js",
     "build:client": "node tools/client-build.mjs",
     "check:locales": "node tools/client-build.mjs --check --locales-only",
     "check:client": "node tools/client-build.mjs --check",
@@ -51,7 +51,7 @@
   },
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.0-rc.2 <0.3.0-0"
+    "dsh": ">=0.2.0-rc.2 <0.4.0-0"
   },
   "license": "MIT"
 }

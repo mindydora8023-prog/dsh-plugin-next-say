@@ -132,7 +132,8 @@ if (process.env.NEXT_SAY_LIFECYCLE_CHILD !== '1') {
     function key(session = props.sessionId, external = false, name = 'Tab', modifiers = {}) {
       const editor = { closest: () => ({ getAttribute: () => session }) };
       doc.activeElement = { isContentEditable: true, closest: () => external ? null : editor };
-      const event = { key: name, ctrlKey: modifiers.ctrl === true, metaKey: modifiers.meta === true,
+      const event = { key: name, code: modifiers.code, ctrlKey: modifiers.ctrl === true, metaKey: modifiers.meta === true,
+        altKey: modifiers.alt === true, shiftKey: modifiers.shift === true,
         preventDefault() { this.prevented = true; }, stopPropagation() {} };
       for (const fn of listeners.get('keydown') || []) fn(event);
       return event;
@@ -564,6 +565,72 @@ if (process.env.NEXT_SAY_LIFECYCLE_CHILD !== '1') {
     h.requests.at(-1).resolve({ ok: false, reason: 'budget' });
     await work; await h.settle();
     assert.equal(h.control().children[1].children[0], 'manualBudget');
+    h.unmount();
+  });
+
+  test('event-driven turn check stops idle polling once settled and wakes after running ends', async () => {
+    const h = harness({ mode: 'auto' });
+    h.requests[0].resolve({ items: [] }); await h.settle();
+    h.fire(900);
+    const firstTurn = h.requests.at(-1);
+    assert.ok(firstTurn.url.includes('/turn?'));
+    firstTurn.resolve({ ok: true, turn: 2, predicted: 2, enabled: true, paused: false, mode: 'auto' });
+    await h.settle();
+    assert.ok(![...h.timers.values()].some((timer) => timer.ms === 2000),
+      'settled idle session must not schedule endless 2000ms polling');
+
+    // Running a new turn and finishing wakes the check with a short delay.
+    h.state.running = true; h.render();
+    h.state.running = false; h.render();
+    h.fire(350);
+    const secondTurn = h.requests.at(-1);
+    assert.ok(secondTurn.url.includes('/turn?'));
+    secondTurn.resolve({ ok: true, turn: 3, predicted: 2, enabled: true, paused: false, mode: 'auto' });
+    await h.settle();
+    const predictReq = h.requests.at(-1);
+    assert.ok(predictReq.url.endsWith('/predict'));
+    assert.equal(JSON.parse(predictReq.init.body).turn, 3);
+    h.unmount();
+  });
+
+  test('IME composition hides ghost text and suppresses Tab until compositionend', async () => {
+    const h = harness();
+    const work = h.predict();
+    h.requests.at(-1).resolve({ ok: true, suggestion: 'Run the tests' });
+    await work; await h.settle();
+    assert.equal(h.paints.at(-1)[1], 'Run the tests');
+    assert.equal(h.paints.at(-1)[2].hint, 'Tab');
+
+    const editor = { closest: () => ({ getAttribute: () => 'a' }) };
+    h.doc.activeElement = { isContentEditable: true, closest: () => editor };
+    for (const fn of h.listeners.get('compositionstart') || []) fn();
+    h.render();
+    assert.equal(h.paints.at(-1)[1], '', 'ghost must hide during IME composition');
+    assert.equal(h.key().prevented, undefined, 'Tab must not fire during IME composition');
+
+    for (const fn of h.listeners.get('compositionend') || []) fn();
+    h.render();
+    assert.equal(h.paints.at(-1)[1], 'Run the tests');
+    assert.equal(h.key().prevented, true);
+    h.unmount();
+  });
+
+  test('Alt+] rerolls a suggestion in auto mode without needing the manual dock', async () => {
+    const h = harness({ mode: 'auto' });
+    const work = h.predict();
+    h.requests.at(-1).resolve({ ok: true, suggestion: 'first suggestion' });
+    await work; await h.settle();
+    const ev = h.key('a', false, ']', { alt: true, code: 'BracketRight' });
+    assert.equal(ev.prevented, true);
+    const rerollReq = h.requests.at(-1);
+    assert.ok(rerollReq.url.endsWith('/predict'));
+    const body = JSON.parse(rerollReq.init.body);
+    assert.equal(body.manual, true);
+    assert.equal(body.forceDifferent, true);
+    assert.equal(body.avoid, 'first suggestion');
+    rerollReq.resolve({ ok: true, suggestion: 'second suggestion' });
+    await h.settle();
+    assert.equal(h.paints.at(-1)[1], 'second suggestion');
     h.unmount();
   });
 }

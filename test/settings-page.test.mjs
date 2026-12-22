@@ -300,8 +300,8 @@ test('writeUncertain disables all editable controls while keeping reload enabled
   h.expire(); await h.flush();
   assert.equal(h.api.settingsStore.writeUncertain, true);
   for (const label of [
-    'settingsEnabled', 'settingsMode', 'settingsMaxChars', 'settingsContextMessages',
-    'settingsContextChars', 'settingsTimeout', 'settingsHistory', 'settingsHistoryMinChars',
+    'settingsEnabled', 'settingsMode', 'settingsReasoningEffort', 'settingsMaxChars', 'settingsContextMessages',
+    'settingsContextChars', 'settingsTimeout', 'settingsDailyBudget', 'settingsHistory', 'settingsHistoryMinChars',
     'settingsProvider', 'settingsModel',
   ]) {
     assert.equal(h.field(label).props.disabled, true, `${label} must be disabled when writeUncertain`);
@@ -309,5 +309,46 @@ test('writeUncertain disables all editable controls while keeping reload enabled
   assert.equal(h.button('settingsPause').props.disabled, true);
   assert.equal(h.button('settingsReset').props.disabled, true);
   assert.equal(h.button('settingsReload').props.disabled, false);
+  h.unmount();
+});
+
+test('daily budget input commits clamped values and quick model preset saves complete route', async () => {
+  const h = harness({}, false);
+  h.api.settingsStore.catalog = [
+    { id: 'magpie', name: 'Magpie', models: [{ id: 'fast-1', name: 'Fast 1' }] },
+  ];
+  h.api.settingsStore.usage = { day: '2026-12-22', used: 4, budget: 20 };
+  h.api.settingsStore.lastPrediction = {
+    at: 1, ok: true, reason: 'ok', elapsedMs: 420,
+    route: { provider: 'magpie', model: 'fast-1' }, language: 'Simplified Chinese', manual: false,
+  };
+  h.render();
+
+  h.change('settingsDailyBudget', '50');
+  h.field('settingsDailyBudget').props.onBlur();
+  await h.flush();
+  assert.deepEqual(payload(h.requests[0]), { dailyCallBudget: 50 });
+  h.saved(0, { dailyCallBudget: 50 });
+  await h.flush();
+
+  const preset = h.field('settingsQuickRoute');
+  assert.ok(preset, 'quick model selector renders when catalog is present');
+  preset.props.onChange({ target: { value: 'magpie\u0000fast-1' } });
+  await h.flush();
+  assert.deepEqual(payload(h.requests[1]), { provider: 'magpie', model: 'fast-1' });
+  h.saved(1, { provider: 'magpie', model: 'fast-1' });
+  await h.flush();
+
+  // Refresh diagnostics triggers GET /settings.
+  h.button('settingsRefreshDiag').props.onClick();
+  await h.flush();
+  assert.equal(h.requests.length, 3);
+  assert.equal(h.requests[2].options.method, undefined);
+
+  // Reasoning effort selector defaults to 'low' and saves 'off'.
+  assert.equal(h.field('settingsReasoningEffort').props.value, 'low');
+  h.field('settingsReasoningEffort').props.onChange({ target: { value: 'off' } });
+  await h.flush();
+  assert.deepEqual(payload(h.requests[3]), { reasoningEffort: 'off' });
   h.unmount();
 });

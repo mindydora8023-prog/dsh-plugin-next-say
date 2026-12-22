@@ -57,6 +57,7 @@ const MANUAL_REASON_KEYS = Object.freeze({
   'no-route': 'manualNoRoute',
   timeout: 'timeout',
   empty: 'manualNoResult',
+  abstained: 'manualNoResult',
   truncated: 'manualNoResult',
   duplicate: 'manualNoResult',
   'repeats-draft': 'manualNoResult',
@@ -97,6 +98,9 @@ function GhostPainter(props) {
   const lastPoolFetch = React.useRef(0);
   const triedOnMount = React.useRef(false);
   const settledTurn = React.useRef(null);
+  const wasRunning = React.useRef(false);
+  const awaitingTurn = React.useRef(false);
+  const [turnCycle, setTurnCycle] = React.useState(0);
   if (scope.current.sessionId !== sessionId) {
     scope.current = { sessionId };
     historyRef.current = [];
@@ -106,8 +110,11 @@ function GhostPainter(props) {
     lastPoolFetch.current = 0;
     triedOnMount.current = false;
     settledTurn.current = null;
+    wasRunning.current = false;
+    awaitingTurn.current = false;
   }
   const currentScope = scope.current;
+  const composing = useComposerComposing(sessionId);
 
   React.useEffect(() => {
     alive.current = true;
@@ -302,6 +309,20 @@ function GhostPainter(props) {
   const predictRef = React.useRef(predict);
   predictRef.current = predict;
 
+  // Wake the turn check only when a running turn finishes (running: true -> false).
+  React.useEffect(() => {
+    if (running) {
+      wasRunning.current = true;
+      awaitingTurn.current = false;
+      return;
+    }
+    if (wasRunning.current) {
+      wasRunning.current = false;
+      awaitingTurn.current = true;
+      setTurnCycle((value) => value + 1);
+    }
+  }, [running, sessionId]);
+
   useTurnPoller({
     enabled,
     paused,
@@ -315,6 +336,8 @@ function GhostPainter(props) {
     budgetExhausted,
     triedOnMount,
     settledTurn,
+    awaitingTurn,
+    turnCycle,
     alive,
     scope,
     currentScope,
@@ -382,9 +405,21 @@ function GhostPainter(props) {
     return accept(piece, piece.length < offered.length);
   }, [accept, modelText, localSuffix]);
 
+  const reroll = React.useCallback(() => {
+    const state = live.current;
+    if (!state.enabled || state.paused || !state.inputReady || state.running || !state.blankDraft) return false;
+    if (inFlight.current !== null) return false;
+    const activeSuggestion = suggestionSession.current === sessionId && suggestion !== '' && suggestion !== dismissed.current
+      ? suggestion
+      : '';
+    void predict({ manual: true, avoid: activeSuggestion, forceDifferent: activeSuggestion !== '' });
+    return true;
+  }, [sessionId, suggestion, predict]);
+
   useComposerKeys({
     enabled,
     paused,
+    composing,
     inputReady,
     sessionId,
     modelText,
@@ -393,6 +428,7 @@ function GhostPainter(props) {
     inputActions,
     acceptSuggested,
     dismiss,
+    reroll,
     live,
     scope,
     currentScope,
@@ -414,7 +450,7 @@ function GhostPainter(props) {
       clearGhost(document, sessionId);
       return undefined;
     }
-    if (!inputReady) {
+    if (!inputReady || composing) {
       paintGhost(document, sessionId, '');
       return undefined;
     }
@@ -422,9 +458,9 @@ function GhostPainter(props) {
       paintGhost(document, sessionId, '');
       return undefined;
     }
-    paintGhost(document, sessionId, ghostText, { prefix: ghostPrefix });
+    paintGhost(document, sessionId, ghostText, { prefix: ghostPrefix, hint: 'Tab' });
     return undefined;
-  }, [enabled, paused, inputReady, sessionId, ghostText, ghostPrefix]);
+  }, [enabled, paused, inputReady, composing, sessionId, ghostText, ghostPrefix]);
 
   // Leaving this session or unmounting clears its ghost layer cleanly.
   React.useEffect(() => () => {

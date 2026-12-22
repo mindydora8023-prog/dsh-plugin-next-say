@@ -44,11 +44,13 @@ function createFakeHost(options = {}) {
         return options.sessions === undefined ? undefined : options.sessions[id];
       },
     },
-    connection: {
-      requestRejection() {
-        return options.rejection;
+    connection: options.noLegacyAuth === true
+      ? {}
+      : {
+        requestRejection() {
+          return options.rejection;
+        },
       },
-    },
     agentDefaultModel: {
       currentSelection() {
         return { provider: 'p', model: 'm' };
@@ -170,8 +172,10 @@ function createFakeHost(options = {}) {
 /** Apply the plugin against a throwaway DSH_HOME, then unload it. */
 async function withHost(options, body) {
   const previous = process.env.DSH_HOME;
+  const previousState = process.env.DSH_PLUGIN_STATE_DIR;
   const dir = mkdtempSync(join(tmpdir(), 'next-say-wiring-'));
   process.env.DSH_HOME = dir;
+  process.env.DSH_PLUGIN_STATE_DIR = dir;
   // These maps live at module scope, so one case's recorded turn would otherwise
   // be visible to the next one in the same process.
   __internals.resetState();
@@ -183,6 +187,8 @@ async function withHost(options, body) {
     host.dispose();
     if (previous === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previous;
+    if (previousState === undefined) delete process.env.DSH_PLUGIN_STATE_DIR;
+    else process.env.DSH_PLUGIN_STATE_DIR = previousState;
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -315,6 +321,19 @@ test('a 403 peer is also refused', async () => {
   await withHost({ rejection: 403 }, async (host) => {
     const result = await hit(host, { url: '/next-say/settings' });
     assert.equal(result.status, 403);
+  });
+});
+
+test('serves the route when the host has no legacy requestRejection (DSH >= 0.3)', async () => {
+  // 0.3 removed `connection.requestRejection`; the web carrier enforces the
+  // route's auth policy and only calls this handler for an authenticated peer.
+  // The old code treated the missing method as "forbidden" and answered 403 to
+  // every request, which silently disabled the whole plugin in the browser.
+  await withHost({ noLegacyAuth: true }, async (host) => {
+    const result = await hit(host, { url: '/next-say/settings' });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.ok, true);
+    assert.equal(result.body.settings.enabled, true);
   });
 });
 

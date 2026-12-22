@@ -309,3 +309,34 @@ test('ghost onMove coalesces via rAF, skips when hidden, and cancels pending rAF
   assert.deepEqual(cancelled, [pendingId]);
   assert.equal(rafQueue.size, 0);
 });
+
+test('single-line docked box, Tab hint dataset, IME CSS rule, and border offsets', (t) => {
+  const f = fixture();
+  t.after(() => clearGhost(f.doc));
+  f.doc.defaultView.getComputedStyle = () => ({
+    paddingLeft: '14px', paddingRight: '8px', paddingTop: '4px',
+    borderLeftWidth: '1px', borderRightWidth: '1px', borderTopWidth: '1px',
+    fontSize: '14px', lineHeight: '24px',
+  });
+  const a = f.composer('s');
+  a.editor.rect = { left: 10, top: 20, width: 300, height: 36 };
+  paintGhost(f.doc, 's', 'Run unit tests', { hint: 'Tab' });
+  const layer = f.layer(a.host);
+  assert.equal(layer.children.length, 1, 'Tab hint uses dataset/CSS ::after with no extra DOM child');
+  assert.equal(layer.dataset.hint, 'Tab');
+  assert.equal(layer.dataset.singleLine, '1');
+  assert.equal(layer.style.left, '25px');
+  assert.equal(layer.style.top, '25px');
+  assert.equal(layer.style.width, '276px');
+  assert.match(f.doc.head.children[0].textContent, /\[data-composer-composing\]/);
+
+  // With a typed prefix, multiline wrapping is preserved.
+  paintGhost(f.doc, 's', ' tests', { prefix: 'Run unit', hint: 'Tab' });
+  assert.equal(layer.dataset.singleLine, '0');
+  assert.equal(layer.children.length, 2);
+
+  // Hiding clears dataset flags cleanly.
+  paintGhost(f.doc, 's', '');
+  assert.equal(layer.dataset.hint, '');
+  assert.equal(layer.dataset.singleLine, '0');
+});

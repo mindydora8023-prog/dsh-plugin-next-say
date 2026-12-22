@@ -18,6 +18,7 @@ import {
   detectConversationLanguage,
   detectScript,
   editDistance,
+  isAbstention,
   isCharacterCounted,
   isNearDuplicate,
   isUserAuthored,
@@ -25,7 +26,9 @@ import {
   normalizeSuggestion,
   proseOf,
   recentMessages,
+  recentToolSummary,
   resolveRoute,
+  userStyleHint,
 } from '../lib/predict.js';
 
 /* ------------------------------------------------------------- language */
@@ -293,6 +296,93 @@ test('normalizeSuggestion returns an empty string rather than junk', () => {
   for (const value of ['', '   ', null, undefined, '```\n\n```', '""']) {
     assert.equal(normalizeSuggestion(value), '');
   }
+});
+
+test('normalizeSuggestion strips leaked <think> wrapper before visible text', () => {
+  assert.equal(
+    normalizeSuggestion('<think>internal chain of thought</think>\nRun the unit tests'),
+    'Run the unit tests',
+  );
+  assert.equal(normalizeSuggestion('<think>only thinking</think>'), '');
+});
+
+test('isAbstention and normalizeSuggestion treat NONE and equivalent sentinels as silent abstention', () => {
+  for (const sample of ['NONE', 'none.', '"NONE"', '```\nNONE\n```', '<think>closed</think> NONE', '\u65e0', '\u65e0\u9700\u56de\u590d']) {
+    assert.equal(isAbstention(sample), true, `expected abstention for ${JSON.stringify(sample)}`);
+    assert.equal(normalizeSuggestion(sample), '', `expected empty suggestion for ${JSON.stringify(sample)}`);
+  }
+  assert.equal(isAbstention('none of the above, try option 2'), false);
+  assert.equal(normalizeSuggestion('none of the above, try option 2'), 'none of the above, try option 2');
+});
+
+test('system prompt is domain-agnostic and permits explicit NONE abstention', () => {
+  const prompt = buildSystemPrompt('Simplified Chinese', 120);
+  assert.ok(!/coding agent/i.test(prompt), 'prompt must not hardcode coding-agent bias');
+  assert.match(prompt, /\bNONE\b/);
+  assert.match(prompt, /Unresolved gap or caveat/);
+});
+
+test('recentMessages preserves a longer tail for the latest assistant reply than older ones', () => {
+  const older = 'A'.repeat(1200);
+  const latest = 'B'.repeat(2000);
+  const kept = recentMessages([
+    { role: 'assistant', content: [{ type: 'text', text: older }] },
+    { role: 'user', content: [{ type: 'text', text: 'next' }] },
+    { role: 'assistant', content: [{ type: 'text', text: latest }] },
+  ], { maxMessages: 6, maxChars: 6000, latestAssistantChars: 2400, olderAssistantChars: 400 });
+  assert.equal(kept[0].text.length <= 405, true, 'older assistant reply is trimmed tighter');
+  assert.equal(kept[2].text.length, 2000, 'latest assistant reply preserves full tail');
+});
+
+test('userStyleHint reflects median user brevity', () => {
+  const shortHint = userStyleHint([
+    { role: 'user', text: 'commit' },
+    { role: 'assistant', text: 'A long explanation '.repeat(50) },
+    { role: 'user', text: 'verify on phone' },
+  ]);
+  assert.match(shortHint, /very short and direct/);
+  assert.equal(userStyleHint([{ role: 'assistant', text: 'only assistant' }]), '');
+});
+
+test('recentToolSummary summarizes only the latest turn tools without leaking outputs', () => {
+  const messages = [
+    { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'first task' }] },
+    { role: 'assistant', content: [{ type: 'tool-call', id: 'old1', name: 'old_tool', arguments: '{"path":"a.js"}' }] },
+    { role: 'tool', toolCallId: 'old1', isError: false, content: [{ type: 'text', text: 'OLD SECRET' }] },
+    { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'fix routes' }] },
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool-call', id: 'c1', name: 'edit_file', arguments: '{"path":"E:/proj/lib/routes.js","secret":"ignored"}' },
+        { type: 'tool-call', id: 'c2', name: 'run_command', arguments: '{"command":"npm test -- --secret-flag"}' },
+      ],
+    },
+    { role: 'tool', toolCallId: 'c1', isError: false, content: [{ type: 'text', text: 'SECRET BODY' }] },
+    { role: 'tool', toolCallId: 'c2', isError: true, content: [{ type: 'text', text: 'STACK TRACE' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Updated routes but tests failed.' }] },
+  ];
+  const summary = recentToolSummary(messages);
+  assert.equal(summary, 'edit_file(routes.js):ok, run_command(npm):error');
+  assert.ok(!summary.includes('old_tool'));
+  assert.ok(!summary.includes('SECRET'));
+  assert.ok(!summary.includes('STACK TRACE'));
+
+  const requestText = buildRequestText([{ role: 'user', text: 'fix routes' }], 'English', { toolSummary: summary });
+  assert.match(requestText, /Last turn tools: edit_file\(routes\.js\):ok, run_command\(npm\):error/);
+
+  // Noisy PowerShell script prefixes are dropped and adjacent identical calls collapse.
+  const noisy = recentToolSummary([
+    {
+      role: 'assistant',
+      content: [
+        { type: 'tool-call', id: 'p1', name: 'pwsh', arguments: '{"command":"$secret=\'https://token.invalid\'"}' },
+        { type: 'tool-call', id: 'p2', name: 'pwsh', arguments: '{"command":"$ErrorActionPreference=\'Stop\'"}' },
+      ],
+    },
+    { role: 'tool', toolCallId: 'p1', isError: false, content: [] },
+    { role: 'tool', toolCallId: 'p2', isError: false, content: [] },
+  ]);
+  assert.equal(noisy, 'pwsh:ok x2');
 });
 
 /* --------------------------------------------------------------- dedupe */

@@ -49,6 +49,29 @@ function useHistoryPool({
   }, [enabled, paused, settings, blankDraft, historyEpoch, sessionId]);
 }
 
+function useComposerComposing(sessionId) {
+  const [composing, setComposing] = React.useState(false);
+  React.useEffect(() => {
+    setComposing(false);
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined;
+    const onStart = () => {
+      if (inComposer(sessionId)) setComposing(true);
+    };
+    const onEnd = () => {
+      setComposing(false);
+    };
+    document.addEventListener('compositionstart', onStart, true);
+    document.addEventListener('compositionend', onEnd, true);
+    return () => {
+      document.removeEventListener('compositionstart', onStart, true);
+      document.removeEventListener('compositionend', onEnd, true);
+    };
+  }, [sessionId]);
+  return composing;
+}
+
+const MAX_TURN_RETRIES = 4;
+
 function useTurnPoller({
   enabled,
   paused,
@@ -62,6 +85,8 @@ function useTurnPoller({
   budgetExhausted,
   triedOnMount,
   settledTurn,
+  awaitingTurn,
+  turnCycle,
   alive,
   scope,
   currentScope,
@@ -83,7 +108,7 @@ function useTurnPoller({
     return () => clearTimeout(timer);
   }, [enabled, paused, budgetExhausted, sessionId, settings, running, blankDraft, suggestion, busy, inputReady]);
 
-  // Poll the Host's turn feed rather than agent/status.
+  // Event-driven turn check with bounded settle retries (no endless idle polling).
   React.useEffect(() => {
     if (!enabled || paused || budgetExhausted) return undefined;
     if (sessionId === undefined || sessionId === null || sessionId === '') return undefined;
@@ -92,6 +117,8 @@ function useTurnPoller({
     if (suggestion !== '' || busy) return undefined;
 
     let cancelled = false;
+    let settled = false;
+    let retries = 0;
     let timer;
     let checking = false;
     const controller = new AbortController();
@@ -100,11 +127,12 @@ function useTurnPoller({
     };
 
     const tick = async () => {
-      if (cancelled || !alive.current || hidden() || checking) return;
+      if (cancelled || settled || !alive.current || hidden() || checking) return;
       checking = true;
       let turn = null;
       let predicted = null;
       let stopPolling = false;
+      let failed = false;
       try {
         const body = await getJsonBounded('/turn?sessionId=' + encodeURIComponent(sessionId), controller.signal);
         if (body && body.ok !== false) {
@@ -114,38 +142,56 @@ function useTurnPoller({
             turn = body.turn;
             predicted = body.predicted === undefined ? null : body.predicted;
           }
+        } else {
+          failed = true;
         }
       } catch {
-        // A Host that is briefly unreachable is not an error worth showing.
+        // A Host that is briefly unreachable is retried within the bounded window.
+        failed = true;
       } finally {
         checking = false;
       }
-      if (stopPolling || cancelled || !alive.current || hidden() || scope.current !== currentScope) return;
+      if (stopPolling) {
+        settled = true;
+        return;
+      }
+      if (cancelled || !alive.current || hidden() || scope.current !== currentScope) return;
       const localSettled = settledTurn.current;
       const alreadyDone = (predicted !== null && turn !== null && turn <= predicted)
         || (localSettled !== null && turn !== null && turn <= localSettled);
-      if (turn === null || turn === undefined || alreadyDone) {
+      if (!failed && turn !== null && turn !== undefined && !alreadyDone) {
+        settled = true;
+        if (awaitingTurn) awaitingTurn.current = false;
+        void predictRef.current({ manual: false, turn });
+        return;
+      }
+      const waitingAfterRun = Boolean(awaitingTurn && awaitingTurn.current);
+      if ((failed || waitingAfterRun) && retries < MAX_TURN_RETRIES) {
+        retries += 1;
         timer = setTimeout(tick, 2000);
         return;
       }
-      void predictRef.current({ manual: false, turn });
+      // Idle and settled: stop polling until the next running -> idle transition.
+      settled = true;
+      if (awaitingTurn) awaitingTurn.current = false;
     };
 
     const onVisibility = () => {
-      if (cancelled) return;
+      if (cancelled || settled) return;
       clearTimeout(timer);
       if (!hidden()) timer = setTimeout(tick, 0);
     };
     try { document.addEventListener('visibilitychange', onVisibility); } catch { /* non-DOM host */ }
 
-    if (!hidden()) timer = setTimeout(tick, 900);
+    const initialDelay = awaitingTurn && awaitingTurn.current ? 350 : 900;
+    if (!hidden()) timer = setTimeout(tick, initialDelay);
     return () => {
       cancelled = true;
       controller.abort();
       clearTimeout(timer);
       try { document.removeEventListener('visibilitychange', onVisibility); } catch { /* ignore */ }
     };
-  }, [enabled, paused, budgetExhausted, sessionId, settings, running, blankDraft, suggestion, busy, inputReady]);
+  }, [enabled, paused, budgetExhausted, sessionId, settings, running, blankDraft, suggestion, busy, inputReady, turnCycle]);
 }
 
 function useComposerKeys(state) {
@@ -157,9 +203,19 @@ function useComposerKeys(state) {
     const onKeyDown = (event) => {
       if (event.defaultPrevented || event.isComposing) return;
       const s = keyState.current;
-      if (!s.enabled || s.paused || !s.inputReady || !s.live.current.inputReady) return;
+      if (!s.enabled || s.paused || s.composing || !s.inputReady || !s.live.current.inputReady) return;
       if (s.scope.current !== s.currentScope) return;
       if (!inComposer(s.sessionId)) return;
+
+      // 0. Alt+] triggers reroll (or fresh prediction) on an empty idle composer.
+      if (event.altKey === true && event.ctrlKey !== true && event.metaKey !== true && event.shiftKey !== true
+        && (event.key === ']' || event.code === 'BracketRight')) {
+        if (typeof s.reroll === 'function' && s.reroll()) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
 
       // 1. Suggestion keys: Tab (full), Ctrl/Cmd+Right (next word), Escape (dismiss).
       if (s.modelText !== '' || s.local !== null) {

@@ -21,6 +21,23 @@ test('prediction context stops on the first message exceeding the character budg
   assert.deepEqual(recentMessages(messages, { maxChars: 35 }), [{ role: 'user', text: 'new' }]);
 });
 
+test('finding the last completed turn only reads the newest 2000 events', () => {
+  const reads = [];
+  const session = {
+    id: 'bounded-turn-scan',
+    seq: 2400,
+    snapshotEvents(from, to) {
+      reads.push([from, to]);
+      return [
+        { type: 'turn/end', data: { turn: 7, reason: { kind: 'completed' } } },
+        { type: 'turn/end', data: { turn: 8, reason: { kind: 'aborted' } } },
+      ];
+    },
+  };
+  assert.equal(__internals.lastCompletedTurn(session, __internals.createRuntimeState()), 7);
+  assert.deepEqual(reads, [[400, 2400]]);
+});
+
 test('prediction context retains chronological order while skipping non-conversation material', () => {
   assert.deepEqual(recentMessages([
     message('first'), message('answer', 'assistant'), message('tool', 'tool'),

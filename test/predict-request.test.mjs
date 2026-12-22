@@ -15,30 +15,48 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 
-const BUNDLE = new URL('../lib/client.js', import.meta.url);
+const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
 
-/**
- * Load the built client exactly as the browser module loader would.
- *
- * The fetch stub stays installed: the component issues its request from a later
- * timer, and restoring it here (the earlier mistake) sent every request to Node's
- * real `fetch`, which rejects a relative URL.
- */
 function loadBundle(fetchImpl) {
-  const source = readFileSync(BUNDLE, 'utf8');
   let captured = null;
-  const previousWindow = globalThis.window;
-  globalThis.window = { __ModuleLoader__: { load(spec) { captured = spec; } } };
-  globalThis.fetch = fetchImpl;
-  try {
-    // eslint-disable-next-line no-new-func -- mirrors the browser loader.
-    new Function(`return (function(){ ${source} })()`)();
-  } finally {
-    globalThis.window = previousWindow;
-  }
+  let now = 0;
+  let nextTimerId = 0;
+  const timers = new Map();
+  const window = { __ModuleLoader__: { load(spec) { captured = spec; } } };
+  const schedule = (callback, delay) => {
+    const id = ++nextTimerId;
+    timers.set(id, { callback, at: now + Math.max(1, delay) });
+    return id;
+  };
+  const cancel = (id) => timers.delete(id);
+  // eslint-disable-next-line no-new-func -- mirrors the browser loader.
+  new Function('window', 'fetch', 'setTimeout', 'clearTimeout', `return (function(){ ${source} })()`)(
+    window, fetchImpl, schedule, cancel,
+  );
   assert.ok(captured !== null, 'the bundle must register a module');
-  return captured;
+
+  async function advanceClock(ms) {
+    const end = now + ms;
+    await yieldToEventLoop();
+    for (let i = 0; i < 100; i += 1) {
+      const next = [...timers].sort(([, a], [, b]) => a.at - b.at)[0];
+      if (!next || next[1].at > end) {
+        now = end;
+        return;
+      }
+      const [id, { callback, at }] = next;
+      timers.delete(id);
+      now = at;
+      callback();
+      // Fetch and its continuations settle before the next browser timer.
+      await yieldToEventLoop();
+    }
+    assert.fail('composer timer loop did not settle within the observation window');
+  }
+
+  return { captured, advanceClock };
 }
 
 /** Minimal React stand-in: records effects so they can be run deliberately. */
@@ -70,9 +88,8 @@ function createReact() {
 }
 
 test('an idle empty composer requests an inherited-model prediction on mount', async () => {
-  const realFetch = globalThis.fetch;
   const calls = [];
-  const captured = loadBundle((url, options) => {
+  const { captured, advanceClock } = loadBundle((url, options) => {
     calls.push({ url: String(url), method: (options && options.method) || 'GET', body: options && options.body });
     // A refusal is fine: the point is that the request left the component.
     return Promise.resolve({
@@ -103,8 +120,7 @@ test('an idle empty composer requests an inherited-model prediction on mount', a
   mod.__internals.GhostPainter(props);
   assert.doesNotThrow(runEffects, 'no effect may throw while setting up');
 
-  // The mount attempt is delayed; wait past its timer.
-  await new Promise((resolve) => setTimeout(resolve, 1600));
+  await advanceClock(1600);
   cleanUp();
 
   const predicts = calls.filter((call) => call.url.includes('/next-say/predict'));
@@ -113,13 +129,11 @@ test('an idle empty composer requests an inherited-model prediction on mount', a
   const payload = JSON.parse(predicts[0].body);
   assert.equal(payload.sessionId, 'session-test');
   assert.equal(payload.manual, false, 'this is an automatic prediction');
-  globalThis.fetch = realFetch;
 });
 
 test('a completed turn triggers prediction without a model override', async () => {
-  const realFetch = globalThis.fetch;
   const calls = [];
-  const captured = loadBundle((url, options) => {
+  const { captured, advanceClock } = loadBundle((url, options) => {
     const path = String(url);
     if (path.startsWith('/next-say/predict')) calls.push(JSON.parse(options.body));
     const body = path.startsWith('/next-say/turn')
@@ -139,16 +153,14 @@ test('a completed turn triggers prediction without a model override', async () =
   };
   mod.__internals.GhostPainter(props);
   runEffects();
-  await new Promise((resolve) => setTimeout(resolve, 1600));
+  await advanceClock(1600);
   cleanUp();
-  globalThis.fetch = realFetch;
   assert.ok(calls.some(({ turn, manual }) => turn === 3 && manual === false));
 });
 
 test('a composer with a draft does not predict', async () => {
-  const realFetch = globalThis.fetch;
   const calls = [];
-  const captured = loadBundle((url) => {
+  const { captured, advanceClock } = loadBundle((url) => {
     calls.push(String(url));
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: false, reason: 'stub' }) });
   });
@@ -165,17 +177,15 @@ test('a composer with a draft does not predict', async () => {
   };
   mod.__internals.GhostPainter(props);
   runEffects();
-  await new Promise((resolve) => setTimeout(resolve, 1600));
+  await advanceClock(1600);
   cleanUp();
-  globalThis.fetch = realFetch;
 
   assert.deepEqual(calls.filter((url) => url.includes('/next-say/predict')), []);
 });
 
 test('a running turn does not predict', async () => {
-  const realFetch = globalThis.fetch;
   const calls = [];
-  const captured = loadBundle((url) => {
+  const { captured, advanceClock } = loadBundle((url) => {
     calls.push(String(url));
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: false, reason: 'stub' }) });
   });
@@ -192,9 +202,8 @@ test('a running turn does not predict', async () => {
   };
   mod.__internals.GhostPainter(props);
   runEffects();
-  await new Promise((resolve) => setTimeout(resolve, 1600));
+  await advanceClock(1600);
   cleanUp();
-  globalThis.fetch = realFetch;
 
   assert.deepEqual(calls.filter((url) => url.includes('/next-say/predict')), []);
 });

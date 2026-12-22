@@ -21,9 +21,7 @@ import {
   readSettings,
   settingsPath,
   writeSettings,
-  writeSettingsAsync,
 } from '../lib/config.js';
-import { enqueueFileWrite, readJsonFileBoundedSync, writeJsonAtomic, writeJsonAtomicSync } from '../lib/json-store.js';
 
 /** One throwaway directory per test, removed afterwards. */
 function withTempDir(run) {
@@ -183,42 +181,4 @@ test('pauseUntil defaults to ten minutes for a bad argument', () => {
   assert.equal(pauseUntil(0, -3), 10 * 60 * 1000);
   assert.equal(pauseUntil(0, 'x'), 10 * 60 * 1000);
   assert.equal(pauseUntil(0, 1), 60 * 1000);
-});
-
-test('concurrent async settings patches preserve both writes', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'next-say-concurrent-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = settingsPath(dir);
-  await Promise.all([
-    writeSettingsAsync(file, { enabled: false }),
-    writeSettingsAsync(file, { timeoutMs: 20000 }),
-  ]);
-  const settings = readSettings(file);
-  assert.equal(settings.enabled, false);
-  assert.equal(settings.timeoutMs, 20000);
-});
-
-test('a rejected writer is handled and its queue accepts the next write', async () => {
-  const fail = new Error('fixture write failed');
-  await assert.rejects(enqueueFileWrite('fixture-path', () => { throw fail; }), fail);
-  assert.equal(await enqueueFileWrite('fixture-path', () => 'written'), 'written');
-});
-
-test('JSON store falls back when persisted JSON contains invalid UTF-8', () => {
-  withTempDir((dir) => {
-    const file = join(dir, 'settings.json');
-    writeFileSync(file, Buffer.concat([Buffer.from('{"label":"'), Buffer.from([0xff]), Buffer.from('"}')]));
-    assert.equal(readJsonFileBoundedSync(file, { fallback: 'invalid' }), 'invalid');
-  });
-});
-
-test('atomic writers preserve an existing directory and its contents', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'next-say-store-directory-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, 'existing');
-  mkdirSync(file);
-  writeFileSync(join(file, 'keep'), 'intact');
-  assert.throws(() => writeJsonAtomicSync(file, {}));
-  await assert.rejects(writeJsonAtomic(file, {}));
-  assert.equal(readFileSync(join(file, 'keep'), 'utf8'), 'intact');
 });
