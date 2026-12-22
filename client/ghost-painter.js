@@ -36,7 +36,7 @@ function ManualControl(props) {
         cursor: entry.ready ? 'pointer' : 'default' },
       onMouseDown: (event) => event.preventDefault(), onClick,
     }, t(entry.hasSuggestion ? 'reroll' : 'manualPredict')),
-    h('span', { role: 'status', 'aria-live': 'polite', style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' } },
+    h('span', { role: 'status', 'aria-live': 'polite', style: { fontSize: 12, minWidth: 0, overflowWrap: 'anywhere', color: 'var(--dsw-alias-label-secondary, #6b7280)' } },
       entry.busy ? t('thinking') : entry.message ? t(entry.message) : t('manualHint')));
 }
 
@@ -102,7 +102,7 @@ function GhostPainter(props) {
   const awaitingTurn = React.useRef(false);
   const [turnCycle, setTurnCycle] = React.useState(0);
   if (scope.current.sessionId !== sessionId) {
-    scope.current = { sessionId };
+    scope.current = { sessionId, historyController: null };
     historyRef.current = [];
     dismissed.current = '';
     accepted.current = '';
@@ -133,7 +133,7 @@ function GhostPainter(props) {
 
   React.useEffect(() => settingsStore.subscribe(() => setSettings(settingsStore.value)), []);
   React.useEffect(() => {
-    if (settingsStore.value === null) void loadSettings();
+    if (settingsStore.value === null) void loadSettings({ catalog: false });
   }, []);
 
   // Re-allow auto predictions when budget setting changes or a new turn runs.
@@ -267,19 +267,19 @@ function GhostPainter(props) {
         }
         setSuggestion(body.suggestion);
         if (manual) setManualMessage('manualReady');
-        const historySignal = currentScope.historyController.signal;
+        const historySignal = currentScope.historyController?.signal;
         void historyCache.refresh(sessionId, historySignal).then((items) => {
-          if (!alive.current || historySignal.aborted || controller.signal.aborted || scope.current !== currentScope) return;
+          if (!alive.current || historySignal?.aborted || controller.signal.aborted || scope.current !== currentScope) return;
           historyRef.current = items;
           setHistoryEpoch((value) => value + 1);
         });
         return true;
       }
-      if (body && body.reason === 'budget') {
+      if (body && (body.reason === 'budget' || body.reason === 'abstained' || body.reason === 'already-predicted')) {
         if (typeof (options && options.turn) === 'number') {
           settledTurn.current = Math.max(options.turn, settledTurn.current ?? -Infinity);
         }
-        setBudgetExhausted(true);
+        if (body.reason === 'budget') setBudgetExhausted(true);
       }
       if (manual) {
         const key = MANUAL_REASON_KEYS[body && body.reason] || 'failed';
@@ -310,10 +310,13 @@ function GhostPainter(props) {
   predictRef.current = predict;
 
   // Wake the turn check only when a running turn finishes (running: true -> false).
+  // Starting a new turn also clears previous-turn dismiss/accept suppression.
   React.useEffect(() => {
     if (running) {
       wasRunning.current = true;
       awaitingTurn.current = false;
+      dismissed.current = '';
+      accepted.current = '';
       return;
     }
     if (wasRunning.current) {

@@ -304,6 +304,15 @@ test('normalizeSuggestion strips leaked <think> wrapper before visible text', ()
     'Run the unit tests',
   );
   assert.equal(normalizeSuggestion('<think>only thinking</think>'), '');
+  assert.equal(normalizeSuggestion('<think>truncated chain of thought with no closing tag'), '');
+  assert.equal(
+    normalizeSuggestion('<think>first</think>\n<think>second</think>\nCommit the fix'),
+    'Commit the fix',
+  );
+  // Truncation must never split a UTF-16 surrogate pair.
+  const withEmoji = 'abc\u{1f680}def';
+  const cut = normalizeSuggestion(withEmoji, 4);
+  assert.equal(cut, 'abc');
 });
 
 test('isAbstention and normalizeSuggestion treat NONE and equivalent sentinels as silent abstention', () => {
@@ -383,6 +392,13 @@ test('recentToolSummary summarizes only the latest turn tools without leaking ou
     { role: 'tool', toolCallId: 'p2', isError: false, content: [] },
   ]);
   assert.equal(noisy, 'pwsh:ok x2');
+
+  // Plain-object tool_use input blocks are also summarized safely.
+  const objArgs = recentToolSummary([
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'u1', name: 'read_file', input: { file_path: 'E:/repo/lib/turn.js' } }] },
+    { role: 'tool', toolCallId: 'u1', isError: false, content: [] },
+  ]);
+  assert.equal(objArgs, 'read_file(turn.js):ok');
 });
 
 /* --------------------------------------------------------------- dedupe */
@@ -438,12 +454,19 @@ test('buildRequestText omits the hint when there is nothing to avoid', () => {
 
 /* ---------------------------------------------------------------- route */
 
-test('resolveRoute prefers the session model and falls back to the default', () => {
-  const session = { requestHeader: () => ({ config: { provider: 'p1', model: 'm1' } }) };
+test('resolveRoute prefers the session model and falls back to requestContext then default', () => {
+  const session = { requestHeader: () => ({ config: { provider: ' p1 ', model: ' m1 ' } }) };
   assert.deepEqual(resolveRoute(session, { provider: 'p0', model: 'm0' }), { provider: 'p1', model: 'm1' });
+
+  const fromContext = {
+    requestHeader: () => undefined,
+    requestContext: () => ({ provider: 'magpie', model: 'flash' }),
+  };
+  assert.deepEqual(resolveRoute(fromContext, { provider: 'p0', model: 'm0' }), { provider: 'magpie', model: 'flash' });
 
   const bare = { requestHeader: () => undefined };
   assert.deepEqual(resolveRoute(bare, { provider: 'p0', model: 'm0' }), { provider: 'p0', model: 'm0' });
+  assert.equal(resolveRoute(bare, { provider: '  ', model: 'm0' }), undefined);
 
   const throwing = { requestHeader: () => { throw new Error('no header'); } };
   assert.deepEqual(resolveRoute(throwing, { provider: 'p0', model: 'm0' }), { provider: 'p0', model: 'm0' });

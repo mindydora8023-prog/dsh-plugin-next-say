@@ -352,3 +352,26 @@ test('daily budget input commits clamped values and quick model preset saves com
   assert.deepEqual(payload(h.requests[3]), { reasoningEffort: 'off' });
   h.unmount();
 });
+
+test('SettingsPage upgrades catalog once on mount after a fast catalog=0 load', async () => {
+  const h = harness({}, false);
+  const fast = h.api.loadSettings({ catalog: false });
+  assert.equal(h.requests[0].url, '/next-say/settings?catalog=0');
+  h.requests[0].resolve({ ok: true, settings: { ...h.api.DEFAULT_SETTINGS } });
+  await fast;
+  assert.equal(h.api.settingsStore.needsCatalog, true);
+
+  h.render();
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.requests[1].url, '/next-say/settings');
+  h.requests[1].resolve({
+    ok: true,
+    settings: { ...h.api.DEFAULT_SETTINGS },
+    catalog: [{ id: 'magpie', name: 'Magpie', models: [{ id: 'm1', name: 'M1' }] }],
+  });
+  await h.flush();
+  h.render();
+  assert.equal(h.api.settingsStore.needsCatalog, false);
+  assert.ok(h.field('settingsQuickRoute'), 'quick route selector appears once catalog loads');
+  h.unmount();
+});

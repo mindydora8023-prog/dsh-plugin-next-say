@@ -174,3 +174,61 @@ test('generate returns reason "abstained" when the model outputs NONE', async ()
   assert.equal(result.ok, false);
   assert.equal(result.reason, 'abstained');
 });
+
+test('GET /settings?catalog=0 skips provider model discovery while default includes it', async () => {
+  const prevHome = process.env.DSH_HOME;
+  const prevState = process.env.DSH_PLUGIN_STATE_DIR;
+  const dir = mkdtempSync(join(tmpdir(), 'next-say-cat0-'));
+  process.env.DSH_HOME = join(dir, 'home');
+  process.env.DSH_PLUGIN_STATE_DIR = join(dir, 'state');
+  let listCalls = 0;
+  try {
+    const llm = {
+      listProviders: () => { listCalls += 1; return [{ id: 'magpie', name: 'Magpie' }]; },
+      listModels: async () => [{ id: 'flash', name: 'Flash' }],
+    };
+    const host = makeHost({ llm });
+    apply(host.ctx, { statusFile: false });
+    const route = host.routes.get('/next-say');
+
+    const fast = fakeRes();
+    await route.handler({ method: 'GET', url: '/next-say/settings?catalog=0' }, fast);
+    assert.equal(listCalls, 0);
+    assert.equal('catalog' in JSON.parse(fast.body), false);
+
+    const full = fakeRes();
+    await route.handler({ method: 'GET', url: '/next-say/settings' }, full);
+    assert.equal(listCalls, 1);
+    assert.equal(JSON.parse(full.body).catalog.length, 1);
+    host.dispose();
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevHome;
+    if (prevState === undefined) delete process.env.DSH_PLUGIN_STATE_DIR;
+    else process.env.DSH_PLUGIN_STATE_DIR = prevState;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('generate preserves route and language on adapter failure for diagnostics', async () => {
+  const runtime = __internals.createRuntimeState();
+  const session = {
+    id: 's-fail-diag',
+    requestHeader: () => ({ config: { provider: 'magpie', model: 'flash' } }),
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'Run checks' }] }],
+  };
+  const llm = {
+    prepareCall: async () => { throw new Error('gateway 502'); },
+  };
+  const result = await __internals.generate(
+    { get: (name) => (name === 'llm' ? llm : undefined) },
+    session,
+    { enabled: true, mode: 'auto', reasoningEffort: 'low', maxSuggestionChars: 120, contextMessages: 8, contextChars: 6000, timeoutMs: 5000 },
+    {},
+    runtime,
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'failed');
+  assert.deepEqual(result.route, { provider: 'magpie', model: 'flash' });
+  assert.equal(result.language, 'English');
+});

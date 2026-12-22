@@ -11,8 +11,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BUILDER = existsSync(resolve(ROOT, 'tools', 'build-client.mjs'))
   ? resolve(ROOT, 'tools', 'build-client.mjs')
   : existsSync(resolve(ROOT, '..', 'tools', 'build-client.mjs'))
-  ? resolve(ROOT, '..', 'tools', 'build-client.mjs')
-  : resolve(ROOT, '..', '..', 'tools', 'build-client.mjs');
+    ? resolve(ROOT, '..', 'tools', 'build-client.mjs')
+    : resolve(ROOT, '..', '..', 'tools', 'build-client.mjs');
 const { stripModuleSyntax } = await import(pathToFileURL(BUILDER).href);
 
 // The parent owns a hard deadline, including synchronous VM or fake-hook bugs.
@@ -631,6 +631,39 @@ if (process.env.NEXT_SAY_LIFECYCLE_CHILD !== '1') {
     rerollReq.resolve({ ok: true, suggestion: 'second suggestion' });
     await h.settle();
     assert.equal(h.paints.at(-1)[1], 'second suggestion');
+    h.unmount();
+  });
+
+  test('settled /turn on empty session suppresses redundant 1200ms mount /predict', async () => {
+    const h = harness({ mode: 'auto' });
+    h.requests[0].resolve({ items: [] }); await h.settle();
+    h.fire(900);
+    h.requests.at(-1).resolve({ ok: true, turn: null, predicted: null, enabled: true, paused: false, mode: 'auto' });
+    await h.settle();
+    // Even if the 1200ms timer fires after /turn already settled empty, no /predict runs.
+    const mountTimer = [...h.timers.values()].find((timer) => timer.ms === 1200);
+    if (mountTimer) h.fire(1200);
+    await h.settle();
+    assert.equal(h.requests.filter((r) => r.url.endsWith('/predict')).length, 0);
+    h.unmount();
+  });
+
+  test('starting a new turn clears prior dismiss/accept suppression for future suggestions', async () => {
+    const h = harness();
+    const first = h.predict();
+    h.requests.at(-1).resolve({ ok: true, suggestion: 'Run the tests' });
+    await first; await h.settle();
+    assert.equal(h.key('a', false, 'Escape').prevented, true);
+    h.render();
+    assert.equal(h.paints.at(-1)[1], '');
+
+    // Next turn runs and finishes; the same suggestion is legitimate again.
+    h.state.running = true; h.render();
+    h.state.running = false; h.render();
+    const second = h.predict();
+    h.requests.at(-1).resolve({ ok: true, suggestion: 'Run the tests' });
+    await second; await h.settle();
+    assert.equal(h.paints.at(-1)[1], 'Run the tests');
     h.unmount();
   });
 }

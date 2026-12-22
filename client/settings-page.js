@@ -6,17 +6,21 @@
 
 const rowStyle = {
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'flex-start',
   justifyContent: 'space-between',
-  gap: 16,
+  gap: '8px 16px',
   padding: '10px 0',
   borderBottom: '1px solid var(--dsw-alias-border-secondary, #8882)',
 };
+const rowBodyStyle = { flex: '1 1 200px', minWidth: 0 };
 const labelStyle = { fontSize: 13, color: 'var(--dsw-alias-label-primary, inherit)' };
 const hintStyle = { fontSize: 12, marginTop: 2, color: 'var(--dsw-alias-label-secondary, #6b7280)' };
 const inputStyle = {
   flexShrink: 0,
+  boxSizing: 'border-box',
   minWidth: 110,
+  maxWidth: '100%',
   padding: '4px 8px',
   borderRadius: 6,
   border: '1px solid var(--dsw-alias-border-primary, #8884)',
@@ -24,6 +28,7 @@ const inputStyle = {
   color: 'inherit',
   font: 'inherit',
 };
+const checkStyle = { flexShrink: 0, marginTop: 2 };
 
 function SettingsPage(props) {
   const t = typeof props.t === 'function'
@@ -36,6 +41,7 @@ function SettingsPage(props) {
   const editsRef = React.useRef({});
   const editVersions = React.useRef({});
   const saveRevision = React.useRef(0);
+  const catalogUpgraded = React.useRef(false);
   const alive = React.useRef(true);
 
   React.useEffect(() => {
@@ -45,8 +51,14 @@ function SettingsPage(props) {
 
   React.useEffect(() => settingsStore.subscribe(() => setValue(settingsStore.value)), []);
   React.useEffect(() => {
-    if (settingsStore.value === null) void loadSettings();
-  }, []);
+    if (settingsStore.value === null) {
+      catalogUpgraded.current = true;
+      void loadSettings();
+    } else if (settingsStore.needsCatalog === true && !catalogUpgraded.current) {
+      catalogUpgraded.current = true;
+      void loadSettings();
+    }
+  }, [value]);
 
   const save = React.useCallback(async (patch) => {
     const revision = ++saveRevision.current;
@@ -218,56 +230,56 @@ function SettingsPage(props) {
     }, t('settingsLoadFailed')),
 
     h('div', { style: rowStyle },
-      h('div', null, h('div', { style: labelStyle }, t('settingsEnabled')), h('div', { style: hintStyle }, t('settingsEnabledHint'))),
-      h('input', { type: 'checkbox', disabled: locked, 'aria-label': t('settingsEnabled'), checked: current.enabled === true, onChange: toggle('enabled') })),
+      h('div', { style: rowBodyStyle }, h('div', { style: labelStyle }, t('settingsEnabled')), h('div', { style: hintStyle }, t('settingsEnabledHint'))),
+      h('input', { type: 'checkbox', style: checkStyle, disabled: locked, 'aria-label': t('settingsEnabled'), checked: current.enabled === true, onChange: toggle('enabled') })),
 
     h('div', { style: rowStyle },
-      h('div', null, h('div', { style: labelStyle }, t('settingsMode')), h('div', { style: hintStyle }, t('settingsModeHint'))),
+      h('div', { style: rowBodyStyle }, h('div', { style: labelStyle }, t('settingsMode')), h('div', { style: hintStyle }, t('settingsModeHint'))),
       select('mode', [
         { value: 'auto', label: 'settingsModeAuto' },
         { value: 'manual', label: 'settingsModeManual' },
       ], 'settingsMode')),
 
     h('div', { style: rowStyle },
-      h('div', null, h('div', { style: labelStyle }, t('settingsReasoningEffort')), h('div', { style: hintStyle }, t('settingsReasoningEffortHint'))),
+      h('div', { style: rowBodyStyle }, h('div', { style: labelStyle }, t('settingsReasoningEffort')), h('div', { style: hintStyle }, t('settingsReasoningEffortHint'))),
       select('reasoningEffort', [
         { value: 'low', label: 'settingsReasoningLow' },
         { value: 'off', label: 'settingsReasoningOff' },
       ], 'settingsReasoningEffort')),
 
     h('div', { style: rowStyle },
-      h('div', null, h('div', { style: labelStyle }, t('settingsMaxChars')), h('div', { style: hintStyle }, t('settingsMaxCharsHint'))),
+      h('div', { style: rowBodyStyle }, h('div', { style: labelStyle }, t('settingsMaxChars')), h('div', { style: hintStyle }, t('settingsMaxCharsHint'))),
       number('maxSuggestionChars', 20, 400, 'settingsMaxChars')),
 
     h('div', { style: rowStyle },
-      h('div', null, h('div', { style: labelStyle }, t('settingsContextMessages')), h('div', { style: hintStyle }, t('settingsContextMessagesHint'))),
+      h('div', { style: rowBodyStyle }, h('div', { style: labelStyle }, t('settingsContextMessages')), h('div', { style: hintStyle }, t('settingsContextMessagesHint'))),
       number('contextMessages', 2, 20, 'settingsContextMessages')),
 
     h('div', { style: rowStyle },
-      h('div', null, h('div', { style: labelStyle }, t('settingsContextChars')), h('div', { style: hintStyle }, t('settingsContextCharsHint'))),
+      h('div', { style: rowBodyStyle }, h('div', { style: labelStyle }, t('settingsContextChars')), h('div', { style: hintStyle }, t('settingsContextCharsHint'))),
       number('contextChars', 1000, 20000, 'settingsContextChars')),
 
     h('div', { style: rowStyle },
-      h('div', null, h('div', { style: labelStyle }, t('settingsTimeout')), h('div', { style: hintStyle }, t('settingsTimeoutHint'))),
+      h('div', { style: rowBodyStyle }, h('div', { style: labelStyle }, t('settingsTimeout')), h('div', { style: hintStyle }, t('settingsTimeoutHint'))),
       number('timeoutMs', 2000, 60000, 'settingsTimeout')),
 
     h('div', { style: rowStyle },
-      h('div', null,
+      h('div', { style: rowBodyStyle },
         h('div', { style: labelStyle }, t('settingsDailyBudget')),
         h('div', { style: hintStyle }, t('settingsDailyBudgetHint')),
         usageLine !== '' ? h('div', { style: hintStyle }, usageLine) : null),
       number('dailyCallBudget', 0, 100000, 'settingsDailyBudget')),
 
     h('div', { style: rowStyle },
-      h('div', null, h('div', { style: labelStyle }, t('settingsHistory')), h('div', { style: hintStyle }, t('settingsHistoryHint'))),
-      h('input', { type: 'checkbox', disabled: locked, 'aria-label': t('settingsHistory'), checked: current.historyEnabled === true, onChange: toggle('historyEnabled') })),
+      h('div', { style: rowBodyStyle }, h('div', { style: labelStyle }, t('settingsHistory')), h('div', { style: hintStyle }, t('settingsHistoryHint'))),
+      h('input', { type: 'checkbox', style: checkStyle, disabled: locked, 'aria-label': t('settingsHistory'), checked: current.historyEnabled === true, onChange: toggle('historyEnabled') })),
 
     h('div', { style: rowStyle },
-      h('div', null, h('div', { style: labelStyle }, t('settingsHistoryMinChars')), h('div', { style: hintStyle }, t('settingsHistoryMinCharsHint'))),
+      h('div', { style: rowBodyStyle }, h('div', { style: labelStyle }, t('settingsHistoryMinChars')), h('div', { style: hintStyle }, t('settingsHistoryMinCharsHint'))),
       number('historyMinChars', 1, 8, 'settingsHistoryMinChars')),
 
     h('div', { style: rowStyle },
-      h('div', null,
+      h('div', { style: rowBodyStyle },
         h('div', { style: labelStyle }, t(paused ? 'settingsResume' : 'settingsPause')),
         h('div', { style: hintStyle }, t(paused ? 'settingsResumeHint' : 'settingsPauseHint'))),
       h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
@@ -284,11 +296,11 @@ function SettingsPage(props) {
         }, t(paused ? 'settingsResume' : 'settingsPause')))),
 
     catalogOptions.length > 0 ? h('div', { style: { ...rowStyle, borderBottom: 'none' } },
-      h('div', null, h('div', { style: labelStyle }, t('settingsQuickRoute')), h('div', { style: hintStyle }, t('settingsQuickRouteHint'))),
+      h('div', { style: rowBodyStyle }, h('div', { style: labelStyle }, t('settingsQuickRoute')), h('div', { style: hintStyle }, t('settingsQuickRouteHint'))),
       h('select', {
         'aria-label': t('settingsQuickRoute'),
         disabled: locked,
-        style: { ...inputStyle, minWidth: 180, maxWidth: 280 },
+        style: { ...inputStyle, minWidth: 180, maxWidth: '100%' },
         value: presetValue,
         onChange: onSelectPreset,
       },
@@ -297,7 +309,7 @@ function SettingsPage(props) {
       catalogOptions.map((opt) => h('option', { key: opt.value, value: opt.value }, opt.label)))) : null,
 
     h('div', { style: { ...rowStyle, borderBottom: 'none' } },
-      h('div', null, h('div', { style: labelStyle }, t('settingsProvider')), h('div', { style: hintStyle }, t('settingsProviderHint'))),
+      h('div', { style: rowBodyStyle }, h('div', { style: labelStyle }, t('settingsProvider')), h('div', { style: hintStyle }, t('settingsProviderHint'))),
       h('input', {
         type: 'text',
         disabled: locked,
@@ -311,7 +323,7 @@ function SettingsPage(props) {
       })),
 
     h('div', { style: { ...rowStyle, borderBottom: 'none' } },
-      h('div', null, h('div', { style: labelStyle }, t('settingsModel')), h('div', { style: hintStyle }, t('settingsModelHint'))),
+      h('div', { style: rowBodyStyle }, h('div', { style: labelStyle }, t('settingsModel')), h('div', { style: hintStyle }, t('settingsModelHint'))),
       h('input', {
         type: 'text',
         disabled: locked,
@@ -325,7 +337,7 @@ function SettingsPage(props) {
       })),
 
     h('div', { style: rowStyle },
-      h('p', { id: 'next-say-route-hint', style: { ...hintStyle, margin: 0 } }, t(routeComplete ? 'settingsRouteHint' : 'settingsRouteIncomplete')),
+      h('p', { id: 'next-say-route-hint', style: { ...hintStyle, ...rowBodyStyle, margin: 0 } }, t(routeComplete ? 'settingsRouteHint' : 'settingsRouteIncomplete')),
       h('button', {
         type: 'button',
         style: { ...inputStyle, cursor: routeChanged && routeComplete && !locked ? 'pointer' : 'default' },
@@ -335,9 +347,9 @@ function SettingsPage(props) {
       }, t('settingsSaveRoute'))),
 
     h('div', { style: rowStyle },
-      h('div', null,
+      h('div', { style: rowBodyStyle },
         h('div', { style: labelStyle }, t('settingsLastPrediction')),
-        h('div', { style: hintStyle }, formatLastPrediction(lastPrediction))),
+        h('div', { style: { ...hintStyle, overflowWrap: 'anywhere' } }, formatLastPrediction(lastPrediction))),
       h('button', {
         type: 'button',
         disabled: status === 'loading' || status === 'saving',

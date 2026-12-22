@@ -101,7 +101,7 @@ function useTurnPoller({
     if (suggestion !== '' || busy) return undefined;
     if (triedOnMount.current) return undefined;
     const timer = setTimeout(() => {
-      if (!alive.current || scope.current !== currentScope) return;
+      if (triedOnMount.current || !alive.current || scope.current !== currentScope) return;
       triedOnMount.current = true;
       void predictRef.current({ manual: false });
     }, 1200);
@@ -152,10 +152,12 @@ function useTurnPoller({
         checking = false;
       }
       if (stopPolling) {
+        if (triedOnMount) triedOnMount.current = true;
         settled = true;
         return;
       }
       if (cancelled || !alive.current || hidden() || scope.current !== currentScope) return;
+      if (!failed && triedOnMount) triedOnMount.current = true;
       const localSettled = settledTurn.current;
       const alreadyDone = (predicted !== null && turn !== null && turn <= predicted)
         || (localSettled !== null && turn !== null && turn <= localSettled);

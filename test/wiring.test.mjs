@@ -728,10 +728,51 @@ test('unloading aborts pending adapter work', async () => {
   });
 });
 
+test('an empty session without a route reports no-history instead of no-route and does not clobber diagnostics', async () => {
+  const empty = fakeSession('empty-1', []);
+  empty.requestHeader = () => undefined;
+  await withHost({ sessions: { 'empty-1': empty } }, async (host) => {
+    const auto = await hit(host, { method: 'POST', url: '/next-say/predict', body: { sessionId: 'empty-1' } });
+    assert.equal(auto.body.ok, false);
+    assert.equal(auto.body.reason, 'no-history');
+    const diag = await hit(host, { url: '/next-say/settings?catalog=0' });
+    assert.equal(diag.body.lastPrediction, null, 'automatic no-history on a fresh session must not overwrite lastPrediction');
+    assert.equal('catalog' in diag.body, false, 'catalog=0 skips model catalog payload');
+  });
+});
+
+test('abstained prediction settles deliveredTurns so a finished turn is not re-billed', async () => {
+  const session = fakeSession('s-abstain', [{ role: 'user', content: [{ type: 'text', text: 'all done' }] }], [5]);
+  let calls = 0;
+  const llm = {
+    async prepareCall() {
+      calls += 1;
+      return {
+        async *stream() {
+          yield { type: 'text-delta', text: 'NONE' };
+          yield { type: 'finish', reason: { kind: 'stop' } };
+        },
+      };
+    },
+  };
+  await withHost({ sessions: { 's-abstain': session }, llm }, async (host) => {
+    const first = await hit(host, { method: 'POST', url: '/next-say/predict', body: { sessionId: 's-abstain', turn: 5 } });
+    assert.equal(first.body.ok, false);
+    assert.equal(first.body.reason, 'abstained');
+    const feed = await hit(host, { url: '/next-say/turn?sessionId=s-abstain' });
+    assert.equal(feed.body.predicted, 5, 'deliberate abstention must settle the turn');
+    const second = await hit(host, { method: 'POST', url: '/next-say/predict', body: { sessionId: 's-abstain', turn: 5 } });
+    assert.equal(second.body.reason, 'already-predicted');
+    assert.equal(calls, 1);
+  });
+});
+
 test('unloading removes the route', async () => {
   const previous = process.env.DSH_HOME;
+  const previousState = process.env.DSH_PLUGIN_STATE_DIR;
   const dir = mkdtempSync(join(tmpdir(), 'next-say-wiring-'));
   process.env.DSH_HOME = dir;
+  process.env.DSH_PLUGIN_STATE_DIR = dir;
   try {
     const host = createFakeHost({});
     apply(host.ctx);
@@ -741,6 +782,8 @@ test('unloading removes the route', async () => {
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previous;
+    if (previousState === undefined) delete process.env.DSH_PLUGIN_STATE_DIR;
+    else process.env.DSH_PLUGIN_STATE_DIR = previousState;
     rmSync(dir, { recursive: true, force: true });
   }
 });

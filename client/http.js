@@ -94,6 +94,7 @@ const settingsStore = {
   usage: null,
   lastPrediction: null,
   catalog: [],
+  needsCatalog: false,
   error: undefined,
   writeUncertain: false,
   listeners: new Set(),
@@ -116,6 +117,7 @@ const settingsStore = {
 };
 
 let settingsLoad = null;
+let settingsLoadWithCatalog = false;
 let settingsRevision = 0;
 let settingsQueueEpoch = 0;
 let settingsWrites = Promise.resolve();
@@ -124,27 +126,34 @@ function uncertainSettingsError() {
   return Object.assign(new Error('settings require a fresh read'), { code: 'settings-uncertain' });
 }
 
-function settingsRequest(payload) {
+function settingsRequest(payload, options) {
   const timeoutError = () => Object.assign(new Error('settings request timed out'), { code: 'settings-timeout' });
   if (payload === undefined) {
-    return fetchJsonBounded('/settings', { timeoutMs: SETTINGS_TIMEOUT_MS, timeoutError });
+    const path = options && options.catalog === false ? '/settings?catalog=0' : '/settings';
+    return fetchJsonBounded(path, { timeoutMs: SETTINGS_TIMEOUT_MS, timeoutError });
   }
   return postJsonBounded('/settings', payload, undefined, SETTINGS_TIMEOUT_MS, timeoutError);
 }
 
-function loadSettings() {
-  if (settingsLoad !== null) return settingsLoad;
+function loadSettings(options = {}) {
+  const wantCatalog = options.catalog !== false;
+  if (settingsLoad !== null && (!wantCatalog || settingsLoadWithCatalog)) return settingsLoad;
   const revision = settingsRevision;
-  settingsLoad = (async () => {
+  const pending = (async () => {
     try {
-      const body = await settingsRequest();
+      const body = await settingsRequest(undefined, { catalog: wantCatalog });
       if (!body || body.ok !== true || !body.settings) throw new Error('invalid settings response');
       if (revision === settingsRevision) {
         settingsStore.error = undefined;
         settingsStore.writeUncertain = false;
         if (body.usage !== undefined) settingsStore.usage = body.usage;
         if (body.lastPrediction !== undefined) settingsStore.lastPrediction = body.lastPrediction;
-        if (Array.isArray(body.catalog)) settingsStore.catalog = body.catalog;
+        if (wantCatalog) {
+          settingsStore.needsCatalog = false;
+          if (Array.isArray(body.catalog)) settingsStore.catalog = body.catalog;
+        } else {
+          settingsStore.needsCatalog = true;
+        }
         settingsStore.set(body.settings);
       }
       return body.settings;
@@ -155,10 +164,15 @@ function loadSettings() {
       }
       return undefined;
     } finally {
-      settingsLoad = null;
+      if (settingsLoad === pending) {
+        settingsLoad = null;
+        settingsLoadWithCatalog = false;
+      }
     }
   })();
-  return settingsLoad;
+  settingsLoad = pending;
+  settingsLoadWithCatalog = wantCatalog;
+  return pending;
 }
 
 function saveSettings(patch) {

@@ -328,6 +328,7 @@ test('single-line docked box, Tab hint dataset, IME CSS rule, and border offsets
   assert.equal(layer.style.left, '25px');
   assert.equal(layer.style.top, '25px');
   assert.equal(layer.style.width, '276px');
+  assert.equal(layer.style.maxHeight, '31px');
   assert.match(f.doc.head.children[0].textContent, /\[data-composer-composing\]/);
 
   // With a typed prefix, multiline wrapping is preserved.
